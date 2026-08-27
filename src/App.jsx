@@ -28,6 +28,10 @@ import {
   Eye,
   Send,
 } from "lucide-react";
+import { useIncidents } from "./useIncidents";
+import OperatorActions from "./OperatorActions";
+import TriageQueue from "./TriageQueue";
+import { fileToDataUrl, getPosition, submitReport } from "./api";
 
 /* =========================================================
    DATA
@@ -174,6 +178,9 @@ const resources = [
 ];
 
 const navigation = [
+  /* First, and the default landing page. An operator's shift is spent on a
+   * queue, not an overview - so the queue is what opens. */
+  { name: "Triage", icon: ClipboardList },
   { name: "Dashboard", icon: LayoutDashboard },
   { name: "Incidents", icon: AlertTriangle },
   { name: "Live Map", icon: Map },
@@ -595,6 +602,7 @@ function ReportIncidentPage({
   isLight,
   onBack,
   onSubmitted,
+  onReported,
 }) {
   const [formData, setFormData] = useState({
     reporterName: "",
@@ -625,7 +633,18 @@ function ReportIncidentPage({
     setPhotoPreview(URL.createObjectURL(file));
   };
 
-  const handleSubmit = (e) => {
+  const [sending, setSending] = useState(false);
+
+  /* THIS USED TO SHOW A GREEN TICK AND THROW THE REPORT AWAY.
+   *
+   * It validated the fields, set submitted=true, and never sent the data
+   * anywhere - not to a server, not even to local state. For an app about
+   * dispatching ambulances, telling someone "reported" while recording
+   * nothing is the single worst thing it could do.
+   *
+   * It now reaches the backend, and the success screen only appears if the
+   * backend actually accepted it. */
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
     if (!formData.reporterName.trim()) {
@@ -643,11 +662,44 @@ function ReportIncidentPage({
       return;
     }
 
-    setSubmitted(true);
+    setSending(true);
+    try {
+      const text = [
+        `${formData.type} reported at ${formData.location}`,
+        formData.city ? `, ${formData.city}` : "",
+        formData.people ? `. ${formData.people} people affected` : "",
+        `. ${formData.description}`,
+      ].join("");
 
-    setTimeout(() => {
-      if (onSubmitted) onSubmitted();
-    }, 1200);
+      /* A report without coordinates can't be plotted or dispatched to - it
+       * waits for a human to place it. Ask; take no for an answer. */
+      const position = await getPosition();
+      const photo = await fileToDataUrl(formData.photo);
+
+      await submitReport({
+        text,
+        lat: position?.lat,
+        lng: position?.lng,
+        place: formData.location,
+        photos: photo ? [photo] : [],
+        source: "web",
+        reportedBy: formData.reporterName,
+      });
+
+      onReported?.();
+      setSubmitted(true);
+      setTimeout(() => {
+        if (onSubmitted) onSubmitted();
+      }, 1200);
+    } catch (err) {
+      console.error("report failed", err);
+      alert(
+        "We could not send that report — nothing has been recorded.\n\n" +
+          "Check your connection and try again. If this is urgent, call 112 now."
+      );
+    } finally {
+      setSending(false);
+    }
   };
 
   if (submitted) {
@@ -902,12 +954,21 @@ function ReportIncidentPage({
         <div className={`my-7 border-t pt-7 ${theme.border}`}>
           <div className="mb-5">
             <h3 className={`text-lg font-bold ${theme.heading}`}>
-              Incident Evidence
+              Photos of the area{" "}
+              <span className={`text-sm font-normal ${theme.muted}`}>
+                — optional
+              </span>
             </h3>
 
             <p className={`mt-1 text-sm ${theme.muted}`}>
-              Upload photos and videos of the affected area to help the
-              response team understand the situation.
+              A photo tells the response team more than any description can.
+            </p>
+
+            {/* Said plainly, because someone will otherwise climb somewhere
+                dangerous to get a better angle for us. */}
+            <p className="mt-2 text-sm font-medium text-amber-500">
+              Only if you are safe to do so. Never put yourself at risk to take
+              a photo — your report is already enough.
             </p>
           </div>
 
@@ -1888,6 +1949,8 @@ function IncidentDetailPanel({
   theme,
   isLight,
   onClose,
+  officer = "Control Room",
+  onChanged,
 }) {
   const [assigned, setAssigned] = useState(false);
 
@@ -2188,16 +2251,15 @@ function IncidentDetailPanel({
             </div>
           </div>
 
-          <button
-            onClick={() => setAssigned(true)}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-3 font-semibold text-white hover:bg-red-700"
-          >
-            <Truck size={18} />
-
-            {assigned
-              ? "Resource Assigned"
-              : "Assign Response Team"}
-          </button>
+          {/* The real thing. The button above set a local boolean: it looked
+              like a decision and changed nothing. This commits a named unit,
+              records who decided, and messages every reporter. */}
+          <OperatorActions
+            incident={incident}
+            officer={officer}
+            theme={theme}
+            onDone={onChanged}
+          />
         </div>
       </aside>
     </>
@@ -2895,6 +2957,7 @@ function CustomerDashboard({
   incidents,
   onLogout,
   onAddIncident,
+  onReported,
 }) {
   const [activeTab, setActiveTab] = useState("Dashboard");
   const [selectedIncident, setSelectedIncident] = useState(null);
@@ -2947,37 +3010,62 @@ function CustomerDashboard({
     [cityIncidents]
   );
 
-  const handleSubmit = ({ type, location, people, peopleAffected, priority, description, photos, video, city, reportedBy, reporterName }) => {
-    const photoList = Array.isArray(photos)
-      ? photos.map((photo) => ({
-          name: photo.name,
-          url: URL.createObjectURL(photo),
-          type: photo.type,
-        }))
-      : [];
+  /* THIS USED TO VANISH.
+   * It built an incident in local state and never told the server, so ten
+   * seconds later the next poll replaced it with the truth and the report
+   * disappeared. A citizen filing a report and watching it evaporate is the
+   * worst failure this app can have.
+   *
+   * Now it goes to the backend, through the same pipeline as WhatsApp, and
+   * comes back on the next poll as a real scored incident. */
+  const handleSubmit = async ({
+    type, location, people, peopleAffected, priority, description,
+    photos, video, city, reportedBy, reporterName,
+  }) => {
+    const headcount = Number(people) || Number(peopleAffected) || 0;
 
-    const newIncident = {
-      id: Date.now(),
-      type,
-      city,
-      location,
-      people: Number(people) || Number(peopleAffected) || 0,
-      peopleAffected: Number(peopleAffected) || Number(people) || 0,
-      priority,
-      verification: "Pending",
-      status: "Pending",
-      reporterName: reporterName || reportedBy,
-      reportedBy,
-      description,
-      photos: photoList,
-      photo: photoList[0]?.url || null,
-      video: video ? URL.createObjectURL(video) : null,
-      reportedAt: new Date().toISOString(),
-      createdAt: new Date().toISOString(),
-      reportTime: new Date().toISOString(),
-    };
+    /* The backend reads free text, so give it a sentence rather than fields.
+     * Same parser that handles "we are 200 people stuck at the school". */
+    const text = [
+      type ? `${type} reported` : "Incident reported",
+      location ? ` at ${location}` : "",
+      city ? `, ${city}` : "",
+      headcount ? `. ${headcount} people affected` : "",
+      description ? `. ${description}` : "",
+    ].join("");
 
-    onAddIncident(newIncident);
+    /* Ask the browser where they are. Declining is fine - the report still
+     * files, it just needs a human to place it. */
+    const position = await getPosition();
+
+    const images = (
+      await Promise.all(
+        (Array.isArray(photos) ? photos.slice(0, 3) : []).map((f) =>
+          fileToDataUrl(f)
+        )
+      )
+    ).filter(Boolean);
+
+    try {
+      await submitReport({
+        text,
+        lat: position?.lat,
+        lng: position?.lng,
+        place: location || city || "",
+        photos: images,
+        source: "web",
+        reportedBy: reporterName || reportedBy || "",
+      });
+      onReported?.();          // pull the real incident straight back
+    } catch (err) {
+      console.error("report failed", err);
+      alert(
+        "We couldn't send that report. Check your connection and try again — " +
+          "if it's urgent, call 112 now."
+      );
+      return;
+    }
+
     setActiveTab("My Reports");
     setSelectedIncident(null);
   };
@@ -3405,10 +3493,15 @@ function CustomerDashboard({
 ========================================================= */
 
 export default function App() {
-  const [incidents, setIncidents] = useState(initialIncidents);
+  /* Live incidents from the backend, polled every 10 seconds.
+   * `initialIncidents` is no longer the data - it's the fallback when the API
+   * is unreachable, so the dashboard never goes blank on venue wifi.
+   * `source` is "live" or "demo"; show it, so nobody presents one as the other. */
+  const { incidents, setIncidents, source, waking, refresh } =
+    useIncidents(initialIncidents);
 
   const [activePage, setActivePage] =
-    useState("Dashboard");
+    useState("Triage");
 
   const [isLight, setIsLight] = useState(() => {
     try {
@@ -3535,10 +3628,11 @@ export default function App() {
           theme={theme}
           isLight={isLight}
           onBack={() => setShowReportForm(false)}
+          onReported={refresh}
           onSubmitted={() => {
             setTimeout(() => {
               setShowReportForm(false);
-              setActivePage("Incidents");
+              setActivePage("Triage");
             }, 500);
           }}
         />
@@ -3546,6 +3640,16 @@ export default function App() {
     }
 
     switch (activePage) {
+      case "Triage":
+        return (
+          <TriageQueue
+            incidents={incidents}
+            theme={theme}
+            source={source}
+            onOpen={setSelectedIncident}
+          />
+        );
+
       case "Dashboard":
         return (
           <DashboardPage
@@ -3679,6 +3783,7 @@ export default function App() {
         session={session}
         incidents={incidents}
         onAddIncident={handleAddIncident}
+        onReported={refresh}
         onLogout={handleLogout}
       />
     );
@@ -3817,6 +3922,8 @@ export default function App() {
             theme={theme}
             isLight={isLight}
             onClose={() => setSelectedIncident(null)}
+            officer={session?.memberName || "Control Room"}
+            onChanged={refresh}
           />
         )}
       </div>
@@ -4011,6 +4118,8 @@ export default function App() {
           onClose={() =>
             setSelectedIncident(null)
           }
+          officer={session?.memberName || "Control Room"}
+          onChanged={refresh}
         />
       )}
     </div>
