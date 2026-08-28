@@ -45,11 +45,38 @@ async function get(path) {
 }
 
 async function post(path, body) {
-  const r = await fetch(`${API}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body || {}),
-  });
+  /* WAKE THE SERVER BEFORE SENDING ANYTHING THAT MATTERS.
+   *
+   * The free instance sleeps after 15 minutes and takes ~50 seconds to come
+   * back. A citizen's report posted into that window sat there long enough for
+   * the browser to give up - while the server woke, processed it, and returned
+   * 200. So the report WAS saved and the person was told it had failed. They
+   * submitted again. Two reports, one incident, one badly frightened user.
+   *
+   * /health is tiny and wakes the same instance, so paying that cost first
+   * means the real POST goes to a server that is already awake. */
+  await wake();
+
+  const send = () =>
+    fetch(`${API}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
+
+  let r;
+  try {
+    r = await send();
+  } catch (netErr) {
+    /* One retry. A dropped connection on a waking instance is the common case
+     * and it succeeds second time; anything else fails identically twice. */
+    try {
+      r = await send();
+    } catch {
+      throw netErr;
+    }
+  }
+
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || `${path} → ${r.status}`);
   return data;

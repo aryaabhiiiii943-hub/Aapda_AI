@@ -694,9 +694,20 @@ function ReportIncidentPage({
       }, 1200);
     } catch (err) {
       console.error("report failed", err);
+      /* DO NOT CLAIM NOTHING WAS RECORDED.
+       *
+       * We cannot know that. A request that times out on a waking server is
+       * very often delivered anyway - which is exactly what happened: the
+       * server logged 200, the browser gave up, and this message told the
+       * person their report had vanished. They submitted again.
+       *
+       * Say what is true - we did not get a confirmation - and give them the
+       * channel that does not depend on this website. */
       alert(
-        "We could not send that report — nothing has been recorded.\n\n" +
-          "Check your connection and try again. If this is urgent, call 112 now."
+        "We didn't get a confirmation back.\n\n" +
+          "Your report may still have gone through — check My Reports before " +
+          "sending it again.\n\n" +
+          "If this is urgent, message +1 555 663-4460 on WhatsApp, or call 112."
       );
     } finally {
       setSending(false);
@@ -3007,8 +3018,9 @@ function CustomerDashboard({
     } catch (err) {
       console.error("report failed", err);
       alert(
-        "We couldn't send that report. Check your connection and try again — " +
-          "if it's urgent, call 112 now."
+        "We didn't get a confirmation back. Your report may still have gone " +
+          "through — check My Reports before sending it again.\n\n" +
+          "If it's urgent, message +1 555 663-4460 on WhatsApp, or call 112."
       );
       return;
     }
