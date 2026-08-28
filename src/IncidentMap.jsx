@@ -49,6 +49,20 @@ const BAND_COLOUR = {
 
 const BHUBANESWAR = [20.2961, 85.8245];
 
+/* THE AREA THIS SYSTEM IS FOR.
+ *
+ * A world map that can be dragged to Peru is not a district operations tool -
+ * it's a globe with some dots on it, and every accidental pan costs an
+ * operator the seconds it takes to find their own city again.
+ *
+ * Bounded to the Bhubaneswar-Cuttack corridor rather than Bhubaneswar alone:
+ * incidents are seeded in both, and a boundary that makes a real incident
+ * unreachable is a worse bug than a map that pans slightly too far. */
+const DISTRICT_BOUNDS = [
+  [20.15, 85.65],   // south-west, below Bhubaneswar
+  [20.58, 86.02],   // north-east, past Cuttack
+];
+
 /* Circle area tracks headcount, so a hundred people look like a hundred people
  * and not like eight. Square-rooted, because radius scales as the square root
  * of area - otherwise 200 people swallow the city. */
@@ -56,13 +70,24 @@ function radiusFor(people) {
   return Math.max(10, Math.min(40, Math.sqrt(people || 1) * 2.2));
 }
 
-/* Pan to fit whatever is on the map, once, when the set of points changes. */
-function FitBounds({ points }) {
+/* Fit to the incidents ONCE, then leave the operator alone.
+ *
+ * THE BUG THIS FIXES
+ *   This used to re-fit whenever `points` changed identity - and the dashboard
+ *   re-polls every ten seconds, building a fresh array each time. So the map
+ *   snapped back to its default view mid-drag, roughly six times a minute. It
+ *   felt like the map was fighting you, because it was.
+ *
+ *   Keying on WHICH incidents exist rather than on the array object means a
+ *   poll that returns the same incidents changes nothing, and a genuinely new
+ *   incident still brings the view to it. */
+function FitBounds({ points, fitKey }) {
   const map = useMap();
   useEffect(() => {
     if (!points.length) return;
     map.fitBounds(L.latLngBounds(points).pad(0.25), { maxZoom: 14 });
-  }, [map, points]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, fitKey]);
   return null;
 }
 
@@ -80,6 +105,13 @@ export default function IncidentMap({
 
   const points = useMemo(
     () => located.map((i) => [i.lat, i.lng]),
+    [located]
+  );
+
+  /* A stable identity for "which incidents are on the map". Two polls that
+   * return the same set produce the same string, so the view holds still. */
+  const fitKey = useMemo(
+    () => located.map((i) => i.id).sort().join(","),
     [located]
   );
 
@@ -109,6 +141,13 @@ export default function IncidentMap({
         zoom={12}
         style={{ height: "100%", width: "100%" }}
         scrollWheelZoom
+        /* Locked to the district. `maxBoundsViscosity: 1` makes the edge solid
+         * rather than rubber-banding - a soft edge that springs back is the
+         * thing that makes a map feel like it's resisting you. */
+        maxBounds={DISTRICT_BOUNDS}
+        maxBoundsViscosity={1.0}
+        minZoom={11}
+        maxZoom={17}
       >
         <TileLayer
           url={tiles}
@@ -120,7 +159,7 @@ export default function IncidentMap({
           className={isLight ? "" : "aapda-dark-tiles"}
         />
 
-        <FitBounds points={points} />
+        <FitBounds points={points} fitKey={fitKey} />
 
         {/* Resources first, so incidents draw on top of them. */}
         {resources
