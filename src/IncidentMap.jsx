@@ -83,17 +83,27 @@ export default function IncidentMap({
     [located]
   );
 
-  /* CARTO's light and dark basemaps, both built on OpenStreetMap data. Free,
-   * no key, no quota - which is the whole argument for not using Google. */
-  const tiles = isLight
-    ? "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-    : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+  /* OpenStreetMap's own tile server. No key, no account, no watermark.
+   *
+   * CARTO's basemaps were here first and stamped "API key needed" across every
+   * tile - they now require registration. Stadia and Stamen have gone the same
+   * way. OSM standard is the one that still works anonymously, which is the
+   * entire reason to prefer it: nothing to expire, nothing to bill, nothing to
+   * go wrong on stage.
+   *
+   * There is no dark variant, so dark mode inverts it in CSS below. */
+  const tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
   return (
     <div
       className="relative overflow-hidden rounded-3xl border border-slate-800"
       style={{ height }}
     >
+      <style>{`
+        .aapda-dark-tiles {
+          filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9);
+        }
+      `}</style>
       <MapContainer
         center={BHUBANESWAR}
         zoom={12}
@@ -102,7 +112,12 @@ export default function IncidentMap({
       >
         <TileLayer
           url={tiles}
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          /* Invert the basemap for dark mode, and only the basemap - the
+           * incident circles sit in a different pane, so their colours stay
+           * true. Hue-rotate puts blues back to blue after the inversion
+           * flips them orange. */
+          className={isLight ? "" : "aapda-dark-tiles"}
         />
 
         <FitBounds points={points} />
