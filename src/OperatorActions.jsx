@@ -21,7 +21,7 @@
  * route from "someone reported it" to "the unit is moving".
  */
 import { useState } from "react";
-import { assignResource, verifyIncident } from "./api";
+import { assignResource, checkArrival, verifyIncident } from "./api";
 
 const DECISIONS = [
   { key: "confirmed", label: "Confirm", hint: "This is real" },
@@ -226,6 +226,45 @@ export default function OperatorActions({ incident, officer, theme, onDone }) {
           <p className="mt-2 text-xs text-emerald-500">
             Everyone who reported this has been messaged with the unit name.
           </p>
+
+          {/* THE QUESTION NOBODY ASKS.
+            * A dispatch record is a claim about our own behaviour. Whether
+            * anything reached the people standing there is a different fact,
+            * and only they can supply it - so we ask them, and their answer
+            * overrides ours. */}
+          <div className="mt-3 rounded-xl border px-3 py-2.5">
+            {incident.assistance === "arrived" ? (
+              <p className="text-xs font-semibold text-emerald-500">
+                ✔ Arrival confirmed by {incident.confirmedArrived} of{" "}
+                {incident.arrivalAnswered} who answered.
+              </p>
+            ) : incident.assistance === "unreachable" ? (
+              <p className="text-xs font-semibold text-red-500">
+                ✖ Reporter says nobody has come. This is back on the queue.
+              </p>
+            ) : (
+              <>
+                <p className={`text-xs ${theme.text}`}>
+                  {incident.arrivalAsked > 0
+                    ? `Asked ${incident.arrivalAsked} reporter${
+                        incident.arrivalAsked === 1 ? "" : "s"
+                      } whether help arrived — no reply yet.`
+                    : "Nobody has confirmed help actually arrived."}
+                </p>
+                <button
+                  disabled={busy === "arrival"}
+                  onClick={() =>
+                    run("arrival", () => checkArrival(incident.id))
+                  }
+                  className="mt-2 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  {busy === "arrival"
+                    ? "Asking…"
+                    : "Ask reporters: did help reach you?"}
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 

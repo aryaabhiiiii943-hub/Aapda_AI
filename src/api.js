@@ -184,6 +184,21 @@ export function toUiIncident(b) {
     exceedsLocalCapacity: b.exceeds_local_capacity || [],
     lat: b.lat,
     lng: b.lng,
+
+    /* WHAT THE PEOPLE THERE EXPERIENCED - not what we dispatched.
+     *
+     * `response` above is our side of it: pending, assigned, resolved.
+     * `assistance` is theirs: did anything actually reach them.
+     *
+     * Keeping both is the point. An incident can be response="assigned" and
+     * assistance="unreachable" at the same time, and that combination - a
+     * truck was sent, nobody arrived - is the one a control room cannot see
+     * today and the one most worth showing. */
+    assistance: b.assistance,          // unassisted | assisted | arrived | unreachable
+    arrivalAsked: b.asked ?? 0,
+    arrivalAnswered: b.answered ?? 0,
+    confirmedArrived: b.confirmed_arrived ?? 0,
+    stillWaiting: b.still_waiting ?? 0,
   };
 }
 
@@ -198,6 +213,20 @@ export async function fetchIncidents() {
 
 export async function fetchStats() {
   return get("/stats");
+}
+
+/* Reports nobody has reached - oldest first, not worst first.
+ *
+ * The ordering is the argument. A small emergency nobody has touched for three
+ * hours is a worse failure than a large one being actively worked, and sorting
+ * this list by severity would bury exactly the people being forgotten. */
+export async function fetchUnassisted() {
+  return get("/unassisted");
+}
+
+/* Ask every reporter on an incident whether help actually arrived. */
+export async function checkArrival(id) {
+  return post(`/incidents/${id}/check-arrival`, {});
 }
 
 export async function fetchResources() {

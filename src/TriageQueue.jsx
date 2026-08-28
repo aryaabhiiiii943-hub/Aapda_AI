@@ -21,10 +21,21 @@
  *                        a person who is one reply away from being helped.
  */
 import { useEffect, useState } from "react";
-import { AlertTriangle, Clock, MessageSquare, Truck } from "lucide-react";
+import { AlertTriangle, Clock, MessageSquare, Truck, PhoneOff } from "lucide-react";
 import { fetchFollowUps } from "./api";
 
 const BUCKETS = [
+  {
+    /* FIRST, ABOVE EVERYTHING.
+     * A truck was sent and the person there says nothing arrived. That is a
+     * worse state than "nobody has looked at this yet", because the control
+     * room already believes this one is handled. */
+    key: "unreached",
+    label: "Help hasn't arrived",
+    icon: PhoneOff,
+    tone: "text-red-600",
+    blurb: "Dispatched — but the person there says nobody has come",
+  },
   {
     key: "decide",
     label: "Needs a decision",
@@ -49,6 +60,11 @@ const BUCKETS = [
 ];
 
 function bucketOf(incident) {
+  /* THE GROUND OUTRANKS THE DISPATCH RECORD.
+   * Checked before `response`, deliberately: an incident marked "assigned"
+   * whose reporter says nobody came is not in progress, it is failing. */
+  if (incident.assistance === "unreachable") return "unreached";
+  if (incident.assistance === "arrived") return null;   // confirmed, closed
   if (["assigned", "in_progress"].includes(incident.response)) return "progress";
   if (incident.response === "resolved") return null;
   return "decide";
@@ -115,6 +131,27 @@ function Row({ incident, theme, onOpen }) {
             ⚠ beyond district capacity — escalate to state
           </p>
         )}
+
+        {/* Said in the reporter's voice, not the system's. "unreachable" is a
+          * status code; "nobody has come" is what the person actually told us,
+          * and it should read that way on the screen an officer acts from. */}
+        {incident.assistance === "unreachable" && (
+          <p className="mt-1 text-[11px] font-semibold text-red-600">
+            ✖ reporter says nobody has come
+            {incident.stillWaiting > 1 && ` (${incident.stillWaiting} people)`}
+          </p>
+        )}
+        {incident.assistance === "arrived" && (
+          <p className="mt-1 text-[11px] font-medium text-emerald-500">
+            ✔ arrival confirmed by the people there
+          </p>
+        )}
+        {incident.assistance === "assisted" && incident.arrivalAsked > 0 && (
+          <p className={`mt-1 text-[11px] ${theme.muted}`}>
+            asked {incident.arrivalAsked} reporter
+            {incident.arrivalAsked === 1 ? "" : "s"} if help arrived — no reply yet
+          </p>
+        )}
       </div>
 
       <Confidence
@@ -153,7 +190,7 @@ export default function TriageQueue({ incidents = [], theme, onOpen, source }) {
     };
   }, []);
 
-  const grouped = { decide: [], progress: [] };
+  const grouped = { unreached: [], decide: [], progress: [] };
   incidents.forEach((i) => {
     const b = bucketOf(i);
     if (b) grouped[b].push(i);
@@ -165,12 +202,22 @@ export default function TriageQueue({ incidents = [], theme, onOpen, source }) {
     b.severity - a.severity || (b.confidence ?? 0) - (a.confidence ?? 0);
   grouped.decide.sort(order);
   grouped.progress.sort(order);
+  grouped.unreached.sort(order);
 
   const counts = {
+    unreached: grouped.unreached.length,
     decide: grouped.decide.length,
     progress: grouped.progress.length,
     waiting: followUps.length,
   };
+
+  /* THE HEADLINE NUMBER.
+   * Everything anyone has told us about and nobody has confirmed reaching -
+   * whether that's because nothing was sent, or because something was sent and
+   * didn't arrive. It is the number a control room cannot produce today, and
+   * the only honest answer to "how are we doing". */
+  const notYetReached = counts.unreached + counts.decide;
+  const confirmed = incidents.filter((i) => i.assistance === "arrived").length;
 
   return (
     <div className="space-y-6">
@@ -197,6 +244,33 @@ export default function TriageQueue({ incidents = [], theme, onOpen, source }) {
         </span>
       </div>
 
+      {/* THE TWO NUMBERS THE ROOM SHOULD BE JUDGED ON.
+        * Not "reports received" and not "units dispatched" - every control room
+        * already has those, and neither one tells you whether a single person
+        * was actually helped. */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className={`rounded-2xl border px-4 py-3 ${theme.card}`}>
+          <p className={`text-3xl font-bold ${notYetReached > 0 ? "text-red-500" : theme.heading}`}>
+            {notYetReached}
+          </p>
+          <p className={`mt-0.5 text-xs font-semibold ${theme.heading}`}>
+            Not yet reached
+          </p>
+          <p className={`text-[11px] ${theme.muted}`}>
+            Nobody has confirmed help arriving
+          </p>
+        </div>
+        <div className={`rounded-2xl border px-4 py-3 ${theme.card}`}>
+          <p className="text-3xl font-bold text-emerald-500">{confirmed}</p>
+          <p className={`mt-0.5 text-xs font-semibold ${theme.heading}`}>
+            Arrival confirmed
+          </p>
+          <p className={`text-[11px] ${theme.muted}`}>
+            Someone there told us help came
+          </p>
+        </div>
+      </div>
+
       {BUCKETS.map((b) => {
         const Icon = b.icon;
         const rows = b.key === "waiting" ? followUps : grouped[b.key];
@@ -219,7 +293,9 @@ export default function TriageQueue({ incidents = [], theme, onOpen, source }) {
             <div className="space-y-2">
               {rows.length === 0 && (
                 <p className={`rounded-2xl border px-4 py-6 text-center text-sm ${theme.card} ${theme.muted}`}>
-                  {b.key === "decide"
+                  {b.key === "unreached"
+                    ? "Nobody is reporting that help failed to arrive."
+                    : b.key === "decide"
                     ? "Nothing waiting on a decision."
                     : b.key === "progress"
                     ? "Nothing dispatched yet."
