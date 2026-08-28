@@ -31,6 +31,7 @@ import {
 import { useIncidents } from "./useIncidents";
 import OperatorActions from "./OperatorActions";
 import TriageQueue from "./TriageQueue";
+import IncidentMap from "./IncidentMap";
 import { fileToDataUrl, getPosition, submitReport } from "./api";
 
 /* =========================================================
@@ -1390,103 +1391,49 @@ function IncidentsPage({
    LIVE MAP
 ========================================================= */
 
-function LiveMapPage({ theme, isLight, incidents }) {
-  const activeIncidentCount = incidents?.length ?? 0;
+function LiveMapPage({ theme, isLight, incidents, onOpen }) {
+  /* WHAT THIS USED TO BE
+   *   A dotted CSS background with two pins at hardcoded percentages, both
+   *   labelled "3 incidents" no matter what the data said. It looked like a
+   *   map and knew nothing - the pin for Cuttack sat at left:65% whether
+   *   there were forty incidents there or none.
+   *
+   * Every incident now carries real coordinates, and leaflet + react-leaflet
+   * were already in package.json, so this is a real OpenStreetMap view of
+   * where people actually reported from. */
+  const located = (incidents || []).filter(
+    (i) => typeof i.lat === "number" && typeof i.lng === "number"
+  );
+  const unplaced = (incidents?.length ?? 0) - located.length;
 
   return (
     <div className="space-y-6">
       <div>
-        <p className={`text-sm ${theme.muted}`}>
-          Situational Awareness
-        </p>
+        <p className={`text-sm ${theme.muted}`}>Situational Awareness</p>
 
-        <h1 className={`mt-1 text-2xl font-bold ${theme.heading}`}>
-          Live Map
-        </h1>
+        <h1 className={`mt-1 text-2xl font-bold ${theme.heading}`}>Live Map</h1>
 
         <p className={`mt-1 text-sm ${theme.muted}`}>
-          Active disaster incidents across Bhubaneswar and Cuttack. {activeIncidentCount} total records.
+          {located.length} incident{located.length === 1 ? "" : "s"} plotted
+          across Bhubaneswar and Cuttack.
+          {/* A missing pin is a person whose location we never got. Saying so is
+            * more useful than a map that quietly draws fewer circles. */}
+          {unplaced > 0 && (
+            <span className="text-amber-500">
+              {" "}
+              {unplaced} report{unplaced === 1 ? "" : "s"} could not be placed —
+              no location yet.
+            </span>
+          )}
         </p>
       </div>
 
-      <div
-        className={`relative h-[620px] overflow-hidden rounded-3xl border ${theme.card}`}
-      >
-        <div
-          className={`absolute inset-0 ${
-            isLight
-              ? "bg-[radial-gradient(circle_at_center,#e2e8f0_1px,transparent_1px)] [background-size:30px_30px]"
-              : "bg-[radial-gradient(circle_at_center,#334155_1px,transparent_1px)] [background-size:30px_30px]"
-          }`}
-        />
-
-        <div className="absolute left-[22%] top-[27%]">
-          <MapMarker
-            label="Bhubaneswar"
-            incidents={3}
-            type="critical"
-            isLight={isLight}
-          />
-        </div>
-
-        <div className="absolute left-[65%] top-[52%]">
-          <MapMarker
-            label="Cuttack"
-            incidents={3}
-            type="warning"
-            isLight={isLight}
-          />
-        </div>
-
-        <div
-          className={`absolute bottom-5 left-5 rounded-2xl border p-4 backdrop-blur-md ${
-            isLight
-              ? "border-white bg-white/90"
-              : "border-slate-700 bg-slate-900/90"
-          }`}
-        >
-          <p
-            className={`text-xs font-semibold uppercase ${theme.muted}`}
-          >
-            Map Coverage
-          </p>
-
-          <div className="mt-3 space-y-2">
-            <div className="flex items-center gap-2 text-sm">
-              <span className="h-3 w-3 rounded-full bg-red-500" />
-              <span className={theme.text}>P1 Critical</span>
-            </div>
-
-            <div className="flex items-center gap-2 text-sm">
-              <span className="h-3 w-3 rounded-full bg-amber-500" />
-              <span className={theme.text}>P2 High</span>
-            </div>
-
-            <div className="flex items-center gap-2 text-sm">
-              <span className="h-3 w-3 rounded-full bg-blue-500" />
-              <span className={theme.text}>Responding</span>
-            </div>
-          </div>
-        </div>
-
-        <div
-          className={`absolute right-5 top-5 rounded-2xl border px-4 py-3 ${
-            isLight
-              ? "border-slate-200 bg-white/90"
-              : "border-slate-700 bg-slate-900/90"
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
-
-            <span
-              className={`text-sm font-semibold ${theme.heading}`}
-            >
-              Live Monitoring
-            </span>
-          </div>
-        </div>
-      </div>
+      <IncidentMap
+        incidents={incidents || []}
+        isLight={isLight}
+        height={620}
+        onSelect={onOpen}
+      />
     </div>
   );
 }
@@ -3680,6 +3627,7 @@ export default function App() {
             theme={theme}
             isLight={isLight}
             incidents={incidents}
+            onOpen={setSelectedIncident}
           />
         );
 

@@ -91,7 +91,7 @@ export default function IncidentMap({
 
   return (
     <div
-      className="overflow-hidden rounded-3xl border border-slate-800"
+      className="relative overflow-hidden rounded-3xl border border-slate-800"
       style={{ height }}
     >
       <MapContainer
@@ -120,6 +120,31 @@ export default function IncidentMap({
                 <span style={{ color: "#16a34a" }}>available</span>
               </Popup>
             </Marker>
+          ))}
+
+        {/* THE RING SAYS WHETHER ANYONE GOT THERE.
+          * Drawn under the incident circles so it reads as a halo around them.
+          *
+          * This is the correction to the thing every response map gets wrong:
+          * they turn green on DISPATCH. A vehicle leaving a depot is not a
+          * person being helped, and the gap between those two is exactly what
+          * an officer needs to see. Green here means somebody standing at that
+          * location said help arrived. Red means they said it didn't. */}
+        {located
+          .filter((i) => i.assistance === "unreachable" || i.assistance === "arrived")
+          .map((i) => (
+            <CircleMarker
+              key={`a${i.id}`}
+              center={[i.lat, i.lng]}
+              radius={radiusFor(i.people) + 8}
+              pathOptions={{
+                color: i.assistance === "arrived" ? "#10b981" : "#dc2626",
+                fill: false,
+                weight: 3,
+                dashArray: i.assistance === "arrived" ? null : "5 4",
+              }}
+              interactive={false}
+            />
           ))}
 
         {located.map((i) => (
@@ -162,10 +187,69 @@ export default function IncidentMap({
                   ))}
                 </>
               )}
+              {i.assistance === "unreachable" && (
+                <>
+                  <br />
+                  <strong style={{ color: "#dc2626" }}>
+                    Reporter says nobody has come.
+                  </strong>
+                </>
+              )}
+              {i.assistance === "arrived" && (
+                <>
+                  <br />
+                  <strong style={{ color: "#059669" }}>
+                    Arrival confirmed from the ground.
+                  </strong>
+                </>
+              )}
             </Popup>
           </CircleMarker>
         ))}
       </MapContainer>
+
+      {/* A MAP NOBODY CAN READ IS DECORATION.
+        * Three visual channels are in use at once - colour, opacity and size -
+        * and none of them is guessable. Saying so costs one corner. */}
+      <div
+        className={`pointer-events-none absolute bottom-4 left-4 z-[1000] rounded-2xl border px-4 py-3 text-xs backdrop-blur-md ${
+          isLight
+            ? "border-slate-200 bg-white/90 text-slate-700"
+            : "border-slate-700 bg-slate-900/90 text-slate-300"
+        }`}
+      >
+        <p className="mb-2 text-[10px] font-bold uppercase tracking-wide opacity-60">
+          How to read this
+        </p>
+        <div className="space-y-1.5">
+          {[
+            ["#dc2626", "Critical"],
+            ["#f97316", "High"],
+            ["#eab308", "Medium"],
+            ["#3b82f6", "Low"],
+          ].map(([c, label]) => (
+            <div key={label} className="flex items-center gap-2">
+              <span
+                className="h-3 w-3 rounded-full"
+                style={{ background: c }}
+              />
+              <span>{label}</span>
+            </div>
+          ))}
+          <div className="mt-2 space-y-1 border-t pt-2 opacity-80">
+            <p>Fainter = less confident</p>
+            <p>Bigger = more people</p>
+            <p>
+              <span style={{ color: "#dc2626" }}>Dashed red ring</span> = help
+              hasn&apos;t arrived
+            </p>
+            <p>
+              <span style={{ color: "#10b981" }}>Green ring</span> = arrival
+              confirmed
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
