@@ -23,6 +23,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Clock, MessageSquare, Truck, PhoneOff } from "lucide-react";
 import { fetchFollowUps } from "./api";
+import AssistancePanel from "./AssistancePanel";
 
 const BUCKETS = [
   {
@@ -211,13 +212,6 @@ export default function TriageQueue({ incidents = [], theme, onOpen, source }) {
     waiting: followUps.length,
   };
 
-  /* THE HEADLINE NUMBER.
-   * Everything anyone has told us about and nobody has confirmed reaching -
-   * whether that's because nothing was sent, or because something was sent and
-   * didn't arrive. It is the number a control room cannot produce today, and
-   * the only honest answer to "how are we doing". */
-  const notYetReached = counts.unreached + counts.decide;
-  const confirmed = incidents.filter((i) => i.assistance === "arrived").length;
 
   return (
     <div className="space-y-6">
@@ -244,32 +238,11 @@ export default function TriageQueue({ incidents = [], theme, onOpen, source }) {
         </span>
       </div>
 
-      {/* THE TWO NUMBERS THE ROOM SHOULD BE JUDGED ON.
-        * Not "reports received" and not "units dispatched" - every control room
-        * already has those, and neither one tells you whether a single person
-        * was actually helped. */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className={`rounded-2xl border px-4 py-3 ${theme.card}`}>
-          <p className={`text-3xl font-bold ${notYetReached > 0 ? "text-red-500" : theme.heading}`}>
-            {notYetReached}
-          </p>
-          <p className={`mt-0.5 text-xs font-semibold ${theme.heading}`}>
-            Not yet reached
-          </p>
-          <p className={`text-[11px] ${theme.muted}`}>
-            Nobody has confirmed help arriving
-          </p>
-        </div>
-        <div className={`rounded-2xl border px-4 py-3 ${theme.card}`}>
-          <p className="text-3xl font-bold text-emerald-500">{confirmed}</p>
-          <p className={`mt-0.5 text-xs font-semibold ${theme.heading}`}>
-            Arrival confirmed
-          </p>
-          <p className={`text-[11px] ${theme.muted}`}>
-            Someone there told us help came
-          </p>
-        </div>
-      </div>
+      {/* THE PANEL A JUDGE READS FIRST.
+        * Deliberately above the queue: the queue is how an operator works, but
+        * this is the claim - and the claim should not be something you have to
+        * scroll to find. */}
+      <AssistancePanel incidents={incidents} theme={theme} />
 
       {BUCKETS.map((b) => {
         const Icon = b.icon;
