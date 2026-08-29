@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   LayoutDashboard,
   AlertTriangle,
@@ -32,7 +32,7 @@ import { useIncidents } from "./useIncidents";
 import OperatorActions from "./OperatorActions";
 import TriageQueue from "./TriageQueue";
 import IncidentMap from "./IncidentMap";
-import { fileToDataUrl, getPosition, submitReport } from "./api";
+import { fetchMyReports, fileToDataUrl, getPosition, submitReport } from "./api";
 
 /* =========================================================
    DATA
@@ -2919,6 +2919,52 @@ function CustomerDashboard({
 }) {
   const [activeTab, setActiveTab] = useState("Dashboard");
   const [selectedIncident, setSelectedIncident] = useState(null);
+  const [customerReports, setCustomerReports] = useState([]);
+  const [reportsLoading, setReportsLoading] = useState(false);
+  const [reportsError, setReportsError] = useState("");
+
+  const loadReports = useCallback(async () => {
+    setReportsLoading(true);
+    try {
+      const reports = await fetchMyReports({
+        reporter: session.reporter || "",
+        reportedBy: session.customerName,
+      });
+      setCustomerReports(reports.map((report) => {
+        const reportType = report.needs?.[0] || "Incident Report";
+        return {
+          id: report.id,
+          type: reportType.charAt(0).toUpperCase() + reportType.slice(1),
+          city: session.place,
+          location: report.place || "Location follow-up pending",
+          people: report.people || 0,
+          peopleAffected: report.people || 0,
+          priority: "P2",
+          verification: report.confirmation === "confirmed" ? "Verified" : "Pending",
+          status: report.status === "follow_up" ? "Follow-up Needed" : (
+            report.status === "responding" ? "Responding" : (
+              report.status === "resolved" ? "Resolved" : "Pending"
+            )
+          ),
+          reporterName: report.reported_by || session.customerName,
+          reportedBy: report.reported_by || session.customerName,
+          description: report.said,
+          reportedAt: report.received_at,
+          createdAt: report.received_at,
+        };
+      }));
+      setReportsError("");
+    } catch (loadError) {
+      setReportsError(loadError.message || "Could not refresh reports.");
+    } finally {
+      setReportsLoading(false);
+    }
+  }, [session.customerName, session.place, session.reporter]);
+
+  useEffect(() => {
+    const initialLoad = setTimeout(loadReports, 0);
+    return () => clearTimeout(initialLoad);
+  }, [loadReports]);
 
   const cityIncidents = useMemo(
     () =>
@@ -2928,19 +2974,27 @@ function CustomerDashboard({
     [incidents, session.place]
   );
 
-  const myReports = useMemo(
-    () =>
-      incidents
-        .filter(
-          (incident) =>
-            (incident.reportedBy === session.customerName || incident.reporterName === session.customerName) &&
-            incident.city === session.place
-        )
-        .sort(
-          (a, b) => new Date(b.reportedAt || b.createdAt || b.reportTime || 0) - new Date(a.reportedAt || a.createdAt || a.reportTime || 0)
-        ),
-    [incidents, session.customerName, session.place]
-  );
+  const myReports = useMemo(() => {
+    const combined = [
+      ...customerReports,
+      ...incidents.filter(
+        (incident) =>
+          (incident.reportedBy === session.customerName || incident.reporterName === session.customerName) &&
+          incident.city === session.place
+      ),
+    ];
+    const seen = new Set();
+    return combined
+      .filter((incident) => {
+        const key = String(incident.id);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort(
+        (a, b) => new Date(b.reportedAt || b.createdAt || b.reportTime || 0) - new Date(a.reportedAt || a.createdAt || a.reportTime || 0)
+      );
+  }, [customerReports, incidents, session.customerName, session.place]);
 
   const dashboardStats = useMemo(() => {
     const active = cityIncidents.filter(
@@ -3015,6 +3069,7 @@ function CustomerDashboard({
         reportedBy: reporterName || reportedBy || "",
       });
       onReported?.();          // pull the real incident straight back
+      await loadReports();     // also include reports that need follow-up
     } catch (err) {
       console.error("report failed", err);
       alert(
@@ -3138,7 +3193,11 @@ function CustomerDashboard({
       </div>
 
       <div className="space-y-3">
-        {myReports.length === 0 ? (
+        {reportsLoading && myReports.length === 0 ? (
+          <div className={`rounded-2xl border p-8 text-center ${theme.card}`}>
+            <p className={`text-sm ${theme.muted}`}>Loading your reports...</p>
+          </div>
+        ) : myReports.length === 0 ? (
           <div className={`empty-state rounded-2xl border p-8 text-center ${theme.card}`}>
             <ClipboardList size={34} className={`mx-auto ${theme.muted}`} />
             <h2 className={`mt-4 text-lg font-bold ${theme.heading}`}>No Reports Yet</h2>
@@ -3186,6 +3245,9 @@ function CustomerDashboard({
               </div>
             </button>
           ))
+        )}
+        {reportsError && myReports.length > 0 && (
+          <p className={`text-xs ${theme.muted}`}>Latest report status could not be refreshed.</p>
         )}
       </div>
     </div>
@@ -3456,7 +3518,7 @@ export default function App() {
    * `initialIncidents` is no longer the data - it's the fallback when the API
    * is unreachable, so the dashboard never goes blank on venue wifi.
    * `source` is "live" or "demo"; show it, so nobody presents one as the other. */
-  const { incidents, setIncidents, source, waking, refresh } =
+  const { incidents, setIncidents, source, refresh } =
     useIncidents(initialIncidents);
 
   const [activePage, setActivePage] =
@@ -3555,10 +3617,17 @@ export default function App() {
   };
 
   const handleCustomerLogin = (customerName, place) => {
+    let reporter = "";
+    try {
+      reporter = localStorage.getItem(`aapda_ai_reporter_${customerName}`) || "";
+    } catch {
+      // Continue without the optional reporter token.
+    }
     const nextSession = {
       type: "customer",
       customerName,
       place,
+      reporter,
     };
 
     localStorage.setItem("aapda_ai_session", JSON.stringify(nextSession));

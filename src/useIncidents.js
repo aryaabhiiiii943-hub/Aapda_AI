@@ -54,9 +54,12 @@ export function useIncidents(fallback = []) {
   }, []);
 
   useEffect(() => {
-    load({ firstRun: true });
+    const initialLoad = setTimeout(() => load({ firstRun: true }), 0);
     timer.current = setInterval(load, POLL_MS);
-    return () => clearInterval(timer.current);
+    return () => {
+      clearTimeout(initialLoad);
+      clearInterval(timer.current);
+    };
   }, [load]);
 
   return {

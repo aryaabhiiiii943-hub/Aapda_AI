@@ -269,6 +269,15 @@ export async function fetchFollowUps() {
   return follow_ups;
 }
 
+export async function fetchMyReports({ reporter = "", reportedBy = "" } = {}) {
+  const params = new URLSearchParams();
+  if (reporter) params.set("reporter", reporter);
+  if (reportedBy) params.set("reported_by", reportedBy);
+  const query = params.toString();
+  const { reports } = await get(`/reports${query ? `?${query}` : ""}`);
+  return reports;
+}
+
 /* ------------------------------------------------------------------ *
  * Where are they?
  *
